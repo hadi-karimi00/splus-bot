@@ -187,6 +187,114 @@ class Bot(unittest.TestCase):
         self.assertIn('فعال شد',self.say(USER,code,private=True))
         self.assertIn('نامعتبر',self.say(USER,code,private=True))
 
+    def test_no_role_on_failed_promotion(self):
+        self.say(USER,'پیام')
+        mid=self.mid
+        self.c.fail.add('edit_admin')
+        self.say(CREATOR,'ویژه',reply=mid)
+        self.say(CREATOR,'ارتقا',reply=mid)
+        self.say(CREATOR,'مالک',reply=mid)
+        self.assertNotIn(str(USER),self.g['full_admins'])
+        self.assertNotIn(str(USER),self.g['admins'])
+        self.assertEqual(self.g['owner'],CREATOR)
+
+    def test_promote_and_revoke(self):
+        self.say(USER,'پیام')
+        mid=self.mid
+        self.say(CREATOR,'ویژه',reply=mid)
+        self.assertIn(str(USER),self.g['full_admins'])
+        self.assertIn('چه افرادی',self.say(USER,'تگ'))
+        self.say(CREATOR,'برکناری',reply=mid)
+        self.assertNotIn(str(USER),self.g['full_admins'])
+        self.assertNotIn('چه افرادی',self.say(USER,'تگ'))
+
+    def test_timed_silence(self):
+        self.say(USER,'پیام')
+        mid=self.mid
+        self.say(OTHER,'سکوت ۵ دقیقه',reply=mid)
+        self.assertFalse(self.g['silent_list'])
+        self.assertIn('فعال شد',self.say(CREATOR,'سکوت ۵ دقیقه',reply=mid))
+        self.say(USER,'پیام')
+        self.g['silent_until'][str(USER)]=1
+        self.say(USER,'پیام')
+        self.assertFalse(self.g['silent_list'])
+        self.assertEqual(self.names(),['delete_messages'])
+        self.say(CREATOR,'سکوت ۱ روز',reply=mid)
+        self.say(CREATOR,'حذف سکوت',reply=mid)
+        self.assertFalse(self.g['silent_until'])
+
+    def test_edit_cannot_charge(self):
+        self.free()
+        self.say(CREATOR,'شارژ گروه 30',edit=True)
+        self.assertFalse(self.g['timeout'])
+        self.say(USER,'https://x.com',edit=True)
+        self.assertIn('delete_messages',self.names())
+
+    def test_polls_and_quiz(self):
+        self.free()
+        self.say(USER,'نظرسنجی کجا؟ | شمال | جنوب')
+        self.assertNotIn('poll',self.g)
+        self.say(CREATOR,'نظرسنجی کجا؟ | شمال | جنوب')
+        self.say(USER,'رای ۱')
+        self.say(USER,'رأی ۲')
+        self.assertIn('جنوب — 1',self.say(CREATOR,'پایان رای'))
+        self.say(USER,'مسابقه')
+        self.assertIn('درست',self.say(USER,'جواب '+str(self.g['quiz']['answer'])))
+
+    def test_guard_locks(self):
+        self.say(CREATOR,'قفل شب ۲۳:۳۰ ۰۷:۰۰')
+        self.assertEqual(self.g['night'],[1410,420])
+        self.say(CREATOR,'قفل شب خاموش')
+        self.say(CREATOR,'قفل اضطراری ۵')
+        self.say(USER,'پیام')
+        self.say(77,'پیام مدیر')
+        self.assertEqual(self.names(),['delete_messages'])
+
+    def test_slow_and_report(self):
+        self.say(CREATOR,'حالت آهسته ۱۰')
+        self.say(USER,'الف')
+        mid=self.mid
+        self.say(USER,'ب')
+        self.assertIn('delete_messages',self.names())
+        self.say(OTHER,'گزارش تبلیغ',reply=mid)
+        self.assertIn(f'#{mid}',self.say(CREATOR,'گزارش‌های باز'))
+        self.say(CREATOR,f'بستن گزارش {mid}')
+        self.assertFalse(self.g['open_reports'])
+
+    def test_raid_and_permissions(self):
+        self.assertIn('حذف پیام • دارد',self.say(CREATOR,'بررسی دسترسی'))
+        self.say(CREATOR,'ضد هجوم روشن')
+        event=NS(chat_id=CHAT,action_message=None,user_joined=True,user_added=False,user_ids=list(range(50,60)))
+        self.run_(self.c.handlers['ChatAction'](event))
+        self.assertEqual(len(self.g['raid_members']),10)
+        self.say(USER,'',media=types.MessageMediaPhoto())
+        self.assertEqual(self.names(),['delete_messages'])
+
+    def test_arena_items_and_persistence(self):
+        with tempfile.TemporaryDirectory() as root:
+            path=os.path.join(root,'arena.db')
+            game=main.arena.Arena(path)
+            game.play(1,1,USER,'جایزه روزانه',now=1700000000)
+            game.play(1,2,OTHER,'پیو من',now=1700000000)
+            game.play(1,3,USER,'خرید معجون',now=1700000000)
+            game.play(1,4,USER,'هدیه معجون',OTHER,1700000001)
+            game.sql.close()
+            game=main.arena.Arena(path)
+            self.addCleanup(game.sql.close)
+            self.assertIn('فردا',game.play(2,1,USER,'جایزه روزانه',now=1700000002))
+            self.assertEqual(game.player(OTHER)['potion'],1)
+            self.assertEqual(game.player(USER)['spent'],12)
+
+    def test_arena_cooperation(self):
+        game=main.arena.Arena(':memory:')
+        self.addCleanup(game.sql.close)
+        game.play(1,1,USER,'دانجن',now=1700000000)
+        game.play(1,2,USER,'حمله',now=1700000001)
+        for i in range(3,14):
+            game.play(1,i,OTHER,'حمله',now=1700000000+i*31)
+        self.assertEqual(game.player(USER)['points'],16)
+        self.assertEqual(game.player(OTHER)['bosses'],1)
+
     def test_activation(self):
         self.assertEqual(dict(self.g['admins']), {'77': 'adm'})
         self.assertEqual([k for k in main.USERS], [str(CHAT)])

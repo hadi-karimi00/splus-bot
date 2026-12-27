@@ -24,7 +24,13 @@ def make_moderation_handlers(ctx):
                 skip.append((fn,tuid))
                 continue
             note = await set_rights(chat_id,tuid,is_admin=True,add_admins=False,manage_call=True,ban_users=True,delete_messages=True,invite_users=True,pin_messages=True,change_info=False)
+            if note:
+                await send_message(DICS,f'ارتقای {tuid} انجام نشد. مجوز افزودن مدیر در سروش را بررسی کنید.',message_id)
+                note=''
+                continue
+            GROUP['admins'].pop(str(tuid),None)
             GROUP['full_admins'][str(tuid)] = fn
+            log(GROUP,DICS['sender_id'],f'مدیر ویژه {tuid}')
             done.append((fn,tuid))
         if done:
             names = [f'「 {fn} 」' for fn,_ in done]
@@ -40,6 +46,9 @@ def make_moderation_handlers(ctx):
 
     async def promote_owner(client,targetuid,chat_id,DICS,okicon,message_id,OWNER,GROUP):
         fn = await getname(client,targetuid)
+        if targetuid == BOTID:
+            await send_message(DICS,'ربات نمی‌تواند مالک باشد.',message_id)
+            return True
         if targetuid == CREATOR:
             await send_message(DICS,tx(f"شما سازنده من هستید. {okicon}",2),message_id)
             return True
@@ -50,7 +59,13 @@ def make_moderation_handlers(ctx):
             await send_message(DICS,tx(f"کاربر 「 {fn} 」 ایشون از قبل مالک هست. {okicon}",2),message_id)
             return True
         note = await set_rights(chat_id,targetuid,is_admin=True,add_admins=True,manage_call=True,ban_users=True,delete_messages=True,invite_users=True,pin_messages=True,change_info=True)
+        if note:
+            await send_message(DICS,'مالک تغییر نکرد. دسترسی ربات را بررسی کنید.',message_id)
+            return True
+        GROUP['admins'].pop(str(targetuid),None)
+        GROUP['full_admins'].pop(str(targetuid),None)
         GROUP['owner'] = targetuid
+        log(GROUP,DICS['sender_id'],f'مالک {targetuid}')
         text = tx(f"کاربر 「 {fn} 」 مالک شد. {okicon}{note}",2)
         ents = await build_mention_entities(client,[(fn,targetuid)],text,2)
         await send_message(DICS,text,message_id,entities=ents)
@@ -62,12 +77,14 @@ def make_moderation_handlers(ctx):
         note = ''
         for tuid in targetuids:
             fn = await getname(client,tuid)
-            if tuid == CREATOR or tuid == CODER:
+            if tuid in (CREATOR,CODER,BOTID) or (tuid==OWNER and DICS['sender_id'] not in (CREATOR,CODER)):
                 skip.append((fn,tuid));continue
             tus = str(tuid)
             if tus not in FULL_ADMINS and tus not in ADMINS and tuid != OWNER:
                 skip.append((fn,tuid));continue
-            note = await set_rights(chat_id,tuid,is_admin=False)
+            failure = await set_rights(chat_id,tuid,is_admin=False)
+            if failure:note=' نقش داخلی لغو شد. دسترسی سروش بعضی اعضا را جداگانه بررسی کنید.'
+            log(GROUP,DICS['sender_id'],f'برکناری {tuid}')
             if tuid == OWNER:GROUP['owner'] = CREATOR
             if tus in GROUP['full_admins']:GROUP['full_admins'].pop(tus)
             if tus in GROUP['admins']:GROUP['admins'].pop(tus)
@@ -198,7 +215,11 @@ def make_moderation_handlers(ctx):
         fn = await getname(client,tuid)
         if await is_protected(DICS,tuid,fn):return True
         note = await set_rights(chat_id,tuid,is_admin=True,add_admins=False,manage_call=False,ban_users=True,delete_messages=True,invite_users=True,pin_messages=True,change_info=False)
+        if note:
+            await send_message(DICS,'ارتقا انجام نشد. مجوز افزودن مدیر را بررسی کنید.',message_id)
+            return True
         GROUP['admins'][str(tuid)] = fn
+        log(GROUP,DICS['sender_id'],f'مدیر عادی {tuid}')
         text = tx(f"کاربر 「 {fn} 」 ادمین شد. {okicon}{note}",2)
         ents = await build_mention_entities(client,[(fn,tuid)],text,2)
         await send_message(DICS,text,message_id,entities=ents)
