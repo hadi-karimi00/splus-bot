@@ -1,0 +1,5 @@
+aiohttp==3.14.5
+jdatetime==6.1.1
+pyaes==1.6.1
+requests==2.34.2
+rsa==4.9.1

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Ubuntu 24.04, fresh install. Usage: sudo bash install.sh [splus-3.4.zip]
+# Ubuntu 24.04, fresh install. Usage: sudo bash install.sh [splus.zip]
 set -euo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 [[ $EUID == 0 && -t 0 ]] || { echo "Use sudo bash install.sh from an interactive terminal."; exit 1; }
@@ -12,10 +12,10 @@ if [[ -e "$root" || -L "$root" || -e "$unit" || -L "$unit" ]] || id splus &>/dev
 fi
 if [[ $# == 1 && -f "$1" ]]; then
   archive=$(realpath "$1")
-elif [[ $# == 0 && -f "$src/a_souroushManager/bot/gear.py" ]]; then
+elif [[ $# == 0 && -f "$src/a_souroushManager/bot/arena.py" ]]; then
   archive=''
 else
-  echo "Provide the release: sudo bash install.sh /path/to/splus-3.4.zip"; exit 1
+  echo "Provide the release: sudo bash install.sh /path/to/splus.zip"; exit 1
 fi
 test -d /run/systemd/system || { echo "systemd required"; exit 1; }
 apt-get update
@@ -50,7 +50,7 @@ else:
     for f in base.rglob('*'):
         if f.is_file() and not f.is_symlink() and selected(f.relative_to(base)):
             save(f.relative_to(base),f.read_bytes())
-for name in ['a_souroushManager/main.py','a_souroushManager/bot/gear.py','a_souroushManager/bot/arena.py',
+for name in ['a_souroushManager/main.py','a_souroushManager/bot/community.py','a_souroushManager/bot/arena.py',
              'a_souroushManager/config.example.ini','tests/test_bot.py','splusthon/splusthon/__init__.py','requirements.txt']:
     if not (dest/name).is_file():
         raise SystemExit('Missing '+name)
