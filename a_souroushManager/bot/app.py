@@ -104,7 +104,7 @@ def has_word(word,text):
 def group_code(chat_id):
     return str(chat_id)[::3]
 
-def main():
+def main(login_only=False):
     sess_str = load_session()
     session = StringSession(sess_str) if sess_str else StringSession()
     try:
@@ -142,6 +142,17 @@ def main():
         except Exception as e:
             print(f'ادمین {owner} پیدا نشد:',e)
             return -1
+    if login_only:
+        try:
+            if CREATOR==BOTID:
+                print('حساب مدیر اصلی باید با حساب ربات متفاوت باشد.')
+                return -1
+            saved=client.session.save()
+            if not saved:return -1
+            save_session(saved)
+            return 0
+        finally:
+            client.disconnect()
     utils.writetxt('creator.txt',str(CREATOR))
     def tx(text,num=6):
         match num:

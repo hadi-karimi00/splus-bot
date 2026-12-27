@@ -1,64 +1,51 @@
 #!/usr/bin/env bash
-# Ubuntu 24.04, fresh install. Usage: sudo bash install.sh [splus.zip]
+# Ubuntu 24.04, fresh install from this checkout.
 set -euo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
-[[ $EUID == 0 && -t 0 ]] || { echo "Use sudo bash install.sh from an interactive terminal."; exit 1; }
+[[ $EUID == 0 ]] || { echo "Use sudo bash install.sh"; exit 1; }
+mode=${1:-install}
+case "$mode" in
+  install|--resume) test -t 0 || { echo "Interactive terminal required"; exit 1; } ;;
+  --prepare-only) ;;
+  *) echo "Use install.sh [--prepare-only|--resume]"; exit 1 ;;
+esac
 root=/opt/splus
 app=$root/a_souroushManager
 unit=/etc/systemd/system/splus.service
 src=$(cd "$(dirname "$0")" && pwd)
-if [[ -e "$root" || -L "$root" || -e "$unit" || -L "$unit" ]] || id splus &>/dev/null; then
-  echo "Existing install, account or service detected. No data overwritten."; exit 1
-fi
-if [[ $# == 1 && -f "$1" ]]; then
-  archive=$(realpath "$1")
-elif [[ $# == 0 && -f "$src/a_souroushManager/bot/arena.py" ]]; then
-  archive=''
-else
-  echo "Provide the release: sudo bash install.sh /path/to/splus.zip"; exit 1
-fi
-test -d /run/systemd/system || { echo "systemd required"; exit 1; }
-apt-get update
-apt-get install -y python3-venv ca-certificates
 umask 077
-stage=$(mktemp -d)
-trap 'rm -rf -- "$stage"' EXIT
-python3 - "$src" "$archive" "$stage" <<'PY'
-import pathlib, sys, zipfile
-base, archive, dest = sys.argv[1:]
-base, dest = pathlib.Path(base), pathlib.Path(dest)
-def selected(p):
-    return str(p) in ('a_souroushManager/config.example.ini','requirements.txt') or (
-        p.suffix == '.py' and p.parts[0] in ('a_souroushManager','splusthon','tests'))
-def save(p, data):
-    if p.is_absolute() or '..' in p.parts:
-        raise ValueError(p)
-    out = dest/p
-    out.parent.mkdir(parents=True,exist_ok=True)
-    with out.open('xb') as f:
-        f.write(data)
-if archive:
-    with zipfile.ZipFile(archive) as z:
-        if sum(i.file_size for i in z.infolist()) > 100_000_000:
-            raise SystemExit('Unexpected archive size')
-        for i in z.infolist():
-            if not i.is_dir() and i.filename.startswith('splus/'):
-                p = pathlib.PurePosixPath(i.filename[6:])
-                if selected(p):
-                    save(p,z.read(i))
-else:
-    for f in base.rglob('*'):
-        if f.is_file() and not f.is_symlink() and selected(f.relative_to(base)):
-            save(f.relative_to(base),f.read_bytes())
-for name in ['a_souroushManager/main.py','a_souroushManager/bot/community.py','a_souroushManager/bot/arena.py',
-             'a_souroushManager/config.example.ini','tests/test_bot.py','splusthon/splusthon/__init__.py','requirements.txt']:
-    if not (dest/name).is_file():
-        raise SystemExit('Missing '+name)
+if [[ $mode != --resume ]]; then
+  if [[ -e "$root" || -L "$root" || -e "$unit" || -L "$unit" ]] || id splus &>/dev/null; then
+    echo "Existing installation. No files replaced. See SERVER.md."; exit 1
+  fi
+  test -d /run/systemd/system
+  test -f "$src/a_souroushManager/bot/arena.py"
+  if ! dpkg-query -W -f='${Status}\n' python3-venv 2>/dev/null | grep -q 'install ok installed'; then
+    apt-get update
+    apt-get install -y python3-venv ca-certificates
+  fi
+  useradd --system --user-group --home-dir "$root" --shell /usr/sbin/nologin splus
+  install -d -m 750 -o splus -g splus "$root"
+  python3 - "$src" "$root" <<'PY'
+from pathlib import Path
+import sys
+src,dest=map(Path,sys.argv[1:])
+files=[src/'requirements.txt',src/'a_souroushManager/config.example.ini']
+for directory in ['a_souroushManager','splusthon','tests']:
+    files.extend((src/directory).rglob('*.py'))
+for path in files:
+    if path.is_symlink() or not path.resolve().is_relative_to(src):
+        raise SystemExit('Unsafe source path')
+    target=dest/path.relative_to(src)
+    target.parent.mkdir(parents=True,exist_ok=True)
+    with target.open('xb') as f:
+        f.write(path.read_bytes())
 PY
-useradd --system --user-group --home-dir "$root" --shell /usr/sbin/nologin splus
-install -d -m 750 -o splus -g splus "$root"
-cp -R "$stage/." "$root/"
-chown -R splus:splus "$root"
+  chown -R splus:splus "$root"
+else
+  [[ -f "$app/main.py" && -f "$root/requirements.txt" ]] || exit 1
+  if systemctl is-active --quiet splus; then echo "Service already running"; exit 1; fi
+fi
 cd "$root"
 run() { runuser -u splus -- env HOME="$root" "$@"; }
 run python3 -m venv .venv
@@ -66,18 +53,6 @@ py=$root/.venv/bin/python
 run "$py" -m pip install -r requirements.txt
 run "$py" -m unittest discover tests
 cd "$app"
-read -rp 'Bot phone (country code and digits): ' phone
-read -rp 'Main admin numeric user ID (separate account): ' admin
-[[ $phone =~ ^[0-9]{8,15}$ && $admin =~ ^[1-9][0-9]*$ ]] || { echo "Invalid number"; exit 1; }
-run "$py" - "$phone" "$admin" <<'PY'
-import configparser,sys
-c=configparser.ConfigParser(interpolation=False)
-c.read('config.example.ini',encoding='utf-8-sig')
-c['bot'].update(phone=sys.argv[1],admin=sys.argv[2],developer_id='')
-c['panel']['host']='127.0.0.1'
-with open('config.ini','x',encoding='utf-8') as f:
-    c.write(f)
-PY
 cat > "$unit" <<'UNIT'
 [Unit]
 Description=Soroush Plus group manager
@@ -100,11 +75,34 @@ WantedBy=multi-user.target
 UNIT
 chmod 644 "$unit"
 systemctl daemon-reload
-echo 'Complete login. Once the bot is online press Ctrl+C once to switch to systemd.'
-trap ':' INT
-run "$py" -u main.py || true
-trap - INT
-[[ -s Bot.Arno ]] || { echo 'Session not saved. See SERVER.md for recovery.'; exit 1; }
+if [[ $mode == --prepare-only ]]; then
+  echo "Ready for sudo bash install.sh --resume"
+  exit 0
+fi
+if [[ ! -f config.ini ]]; then
+  run "$py" -c "$(cat <<'PY'
+import configparser,re
+import sys
+if sys.stdin.isatty():
+    def get(label,pattern):
+        while True:
+            print(label,flush=True)
+            line=sys.stdin.readline()
+            if not line:raise SystemExit(1)
+            if re.fullmatch(pattern,line.strip()):return line.strip()
+    phone=get('Bot phone with country code (digits only)',r'[0-9]{8,15}')
+    admin=get('Main admin numeric user ID (separate account)',r'[1-9][0-9]*')
+c=configparser.ConfigParser(interpolation=False)
+c.read('config.example.ini',encoding='utf-8-sig')
+c['bot'].update(phone=phone,admin=admin,developer_id='')
+c['panel']['host']='127.0.0.1'
+with open('config.ini','x',encoding='utf-8') as f:
+    c.write(f)
+PY
+)"
+fi
+run "$py" -u main.py --login-only
+test -s Bot.Arno
 systemctl enable --now splus.service
 sleep 3
 systemctl is-active splus.service
