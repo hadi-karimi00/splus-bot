@@ -32,11 +32,31 @@ fi
 apt-get update
 apt-get install -y ca-certificates curl python3-venv
 curl -fsS --max-time 8 http://127.0.0.1:8080/login >/dev/null
-ip=${1:-$(curl -4fsS --max-time 12 https://api.ipify.org)}
-python3 - "$ip" <<'PY'
+ip=${1:-}
+if [[ -z "$ip" ]]; then
+  ip=$(python3 -I - <<'PY'
+import ipaddress, subprocess
+out = subprocess.check_output(['hostname','-I'],text=True)
+addresses = set()
+for value in out.split():
+    try:
+        addr = ipaddress.IPv4Address(value)
+    except ValueError:
+        continue
+    if addr.is_global and not addr.is_multicast and not addr.is_reserved:
+        addresses.add(str(addr))
+if len(addresses)==1:
+    print(addresses.pop())
+PY
+  ) || ip=''
+fi
+if [[ -z "$ip" ]]; then
+  read -rp 'Enter the public IPv4 of this VPS (from hosting dashboard): ' ip
+fi
+python3 -I - "$ip" <<'PY'
 import ipaddress,sys
 ip=ipaddress.IPv4Address(sys.argv[1])
-if not ip.is_global or ip.is_multicast:raise SystemExit('Public IPv4 required')
+if not ip.is_global or ip.is_multicast or ip.is_reserved:raise SystemExit('Public IPv4 required')
 PY
 echo "Panel URL: https://$ip/login"
 echo 'Check this public IPv4. Ports TCP 80 and 443 must be reachable.'
