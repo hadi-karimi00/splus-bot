@@ -75,7 +75,7 @@ WantedBy=multi-user.target
 UNIT
 chmod 644 "$unit"
 systemctl daemon-reload
-if [[ ! -f config.ini || $mode == --prepare-only ]]; then
+if [[ ! -s Bot.Arno || ! -f config.ini || $mode == --prepare-only ]]; then
   run "$py" -c "$(cat <<'PY'
 import configparser
 import re
@@ -85,8 +85,8 @@ from pathlib import Path
 
 def phone_number(value):
     value = value.strip().replace(' ', '').replace('-', '').removeprefix('+')
-    if re.fullmatch(r'09[0-9]{9}', value):
-        value = '98' + value[1:]
+    if re.fullmatch(r'0?9[0-9]{9}', value):
+        value = '98' + value[-10:]
     return value
 
 def ask(label, pattern, normalize=str.strip):
@@ -105,6 +105,18 @@ def configure(path, phone, admin):
     with path.open('x',encoding='utf-8') as out:
         config.write(out)
 
+def repair(path):
+    config = configparser.ConfigParser(interpolation=None)
+    config.read(path,encoding='utf-8-sig')
+    old = config.get('bot','phone',fallback='')
+    if not re.fullmatch(r'0?9[0-9]{9}',old):
+        return
+    config['bot']['phone'] = phone_number(old)
+    with tempfile.NamedTemporaryFile(mode='w',encoding='utf-8',dir=path.parent,delete=False) as out:
+        config.write(out)
+    Path(out.name).replace(path)
+    print('Saved Iranian mobile number normalized to 98 format.')
+
 if sys.argv[1] == '--prepare-only':
     with tempfile.TemporaryDirectory() as temp:
         path = Path(temp)/'config.ini'
@@ -114,9 +126,17 @@ if sys.argv[1] == '--prepare-only':
         assert check['bot']['phone'] == '989120000000'
         assert check['bot']['admin'] == '123456'
         assert check['panel']['host'] == '127.0.0.1'
+        legacy = Path(temp)/'legacy.ini'
+        configure(legacy,'9120000000','123456')
+        repair(legacy)
+        repair(legacy)
+        assert legacy.read_text() == path.read_text()
+        assert phone_number('989120000000') == '989120000000'
         print('Configuration smoke test passed')
+elif Path('config.ini').is_file():
+    repair(Path('config.ini'))
 else:
-    phone = ask('Bot phone (09... or 989...)',r'[1-9][0-9]{7,14}',phone_number)
+    phone = ask('Bot phone (09..., 9... or 989...)',r'[1-9][0-9]{7,14}',phone_number)
     admin = ask('Main admin numeric user ID (separate account)',r'[1-9][0-9]*')
     configure(Path('config.ini'),phone,admin)
 PY
