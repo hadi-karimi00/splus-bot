@@ -23,11 +23,33 @@ PY
 if [[ -f "$site" ]] && ! grep -qx '# managed by splus-https' "$site"; then
   echo "Existing configuration at $site. Nothing changed."; exit 1
 fi
-if ss -H -ltnp '( sport = :80 or sport = :443 )' | grep -v nginx | grep -q .; then
-  echo 'Port 80 or 443 is occupied by a different web server. No service stopped.'; exit 1
+if ss -H -ltnp '( sport = :80 or sport = :8443 )' | grep -v nginx | grep -q .; then
+  echo 'Port 80 or 8443 is occupied by a different web server. No service stopped.'; exit 1
 fi
-if [[ ! -f "$site" ]] && [[ -n $(ss -H -ltn 'sport = :443') ]]; then
-  echo 'Existing HTTPS listener detected. Configure the existing proxy separately.'; exit 1
+if ! grep -qs 'listen 8443 ssl;' "$site" && [[ -n $(ss -H -ltn 'sport = :8443') ]]; then
+  echo 'Port 8443 already in use. Configure the existing proxy separately.'; exit 1
+fi
+# Move an existing managed site without touching other virtual hosts or certificates.
+if grep -qs 'listen 443 ssl;' "$site"; then
+  ip=$(awk '/^[[:space:]]*server_name / { sub(/;$/, "", $2); print $2; exit }' "$site")
+  install -d -m 755 "$base"
+  cp "$site" "$base/nginx.previous"
+  sed -e 's/listen 443 ssl;/listen 8443 ssl;/' \
+      -e 's|https://\([^/]*\)\$request_uri|https://\1:8443$request_uri|' \
+      -e 's/Host \$host;/Host $host:8443;/' "$site" > "$site.new"
+  mv "$site.new" "$site"
+  if ! nginx -t || ! systemctl reload nginx; then
+    cp "$base/nginx.previous" "$site"
+    echo "Migration failed. Previous configuration restored."
+    exit 1
+  fi
+  if command -v ufw >/dev/null && LC_ALL=C ufw status | grep -q '^Status: active'; then
+    ufw allow 8443/tcp
+  fi
+  sleep 2
+  curl -fsS --noproxy '*' --connect-to "$ip:8443:127.0.0.1:8443" --max-time 10 "https://$ip:8443/login" >/dev/null
+  echo "Panel URL: https://$ip:8443/login (password unchanged)"
+  exit 0
 fi
 apt-get update
 apt-get install -y ca-certificates curl python3-venv
@@ -58,8 +80,8 @@ import ipaddress,sys
 ip=ipaddress.IPv4Address(sys.argv[1])
 if not ip.is_global or ip.is_multicast or ip.is_reserved:raise SystemExit('Public IPv4 required')
 PY
-echo "Panel URL: https://$ip/login"
-echo 'Check this public IPv4. Ports TCP 80 and 443 must be reachable.'
+echo "Panel URL: https://$ip:8443/login"
+echo 'Check this public IPv4. Ports TCP 80 and 8443 must be reachable.'
 echo "This will install Nginx, restart splus and rotate the panel password."
 echo "Read the Let's Encrypt subscriber agreement at https://letsencrypt.org/repository/"
 read -rp 'To accept those terms and continue, type YES: ' answer
@@ -71,7 +93,7 @@ bot=$base/venv/bin/certbot
 "$base/venv/bin/python" -m pip install -q 'certbot>=5.4,<6'
 if command -v ufw >/dev/null && LC_ALL=C ufw status | grep -q '^Status: active'; then
   ufw allow 80/tcp
-  ufw allow 443/tcp
+  ufw allow 8443/tcp
 fi
 write_site() {
   local template=$1
@@ -91,7 +113,7 @@ server {
     listen 80;
     server_name @IP@;
     location ^~ /.well-known/acme-challenge/ { root /var/www/splus-acme; }
-    location / { return 301 https://@IP@$request_uri; }
+    location / { return 301 https://@IP@:8443$request_uri; }
 }
 HTTP
 if [[ ! -f "$site" ]] || ! grep -Fq "server_name $ip;" "$site"; then
@@ -140,7 +162,7 @@ cp "$base/http" "$base/https"
 cat >> "$base/https" <<'TLS'
 limit_req_zone $binary_remote_addr zone=splus_login:1m rate=5r/m;
 server {
-    listen 443 ssl;
+    listen 8443 ssl;
     server_name @IP@;
     ssl_certificate /etc/letsencrypt/live/splus-panel/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/splus-panel/privkey.pem;
@@ -151,7 +173,7 @@ server {
     add_header X-Content-Type-Options nosniff always;
     add_header Referrer-Policy no-referrer always;
     add_header Cache-Control no-store always;
-    proxy_set_header Host $host;
+    proxy_set_header Host $host:8443;
     proxy_set_header X-Forwarded-Proto https;
     proxy_cookie_flags ~ secure httponly samesite=strict;
     location ~ ^/([^/]+/)?login$ {
@@ -168,8 +190,8 @@ if dpkg --compare-versions "$version" lt 1.19.3; then
 fi
 write_site "$base/https"
 sleep 2
-curl -fsS --noproxy '*' --connect-to "$ip:443:127.0.0.1:443" --max-time 10 "https://$ip/login" >/dev/null
-echo "Panel URL: https://$ip/login"
+curl -fsS --noproxy '*' --connect-to "$ip:8443:127.0.0.1:8443" --max-time 10 "https://$ip:8443/login" >/dev/null
+echo "Panel URL: https://$ip:8443/login"
 printf 'New panel password: '
 cat "$app/panel.txt"
 printf '\n'
