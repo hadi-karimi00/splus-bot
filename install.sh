@@ -75,31 +75,56 @@ WantedBy=multi-user.target
 UNIT
 chmod 644 "$unit"
 systemctl daemon-reload
+if [[ ! -f config.ini || $mode == --prepare-only ]]; then
+  run "$py" -c "$(cat <<'PY'
+import configparser
+import re
+import sys
+import tempfile
+from pathlib import Path
+
+def phone_number(value):
+    value = value.strip().replace(' ', '').replace('-', '').removeprefix('+')
+    if re.fullmatch(r'09[0-9]{9}', value):
+        value = '98' + value[1:]
+    return value
+
+def ask(label, pattern, normalize=str.strip):
+    while True:
+        value = normalize(input(label + ': '))
+        if re.fullmatch(pattern, value):
+            return value
+        print('Invalid number. Use English digits.')
+
+def configure(path, phone, admin):
+    config = configparser.ConfigParser(interpolation=None)
+    with open('config.example.ini',encoding='utf-8-sig') as source:
+        config.read_file(source)
+    config['bot'].update(phone=phone,admin=admin,developer_id='')
+    config['panel']['host']='127.0.0.1'
+    with path.open('x',encoding='utf-8') as out:
+        config.write(out)
+
+if sys.argv[1] == '--prepare-only':
+    with tempfile.TemporaryDirectory() as temp:
+        path = Path(temp)/'config.ini'
+        configure(path,phone_number('09120000000'),'123456')
+        check = configparser.ConfigParser(interpolation=None)
+        check.read(path,encoding='utf-8')
+        assert check['bot']['phone'] == '989120000000'
+        assert check['bot']['admin'] == '123456'
+        assert check['panel']['host'] == '127.0.0.1'
+        print('Configuration smoke test passed')
+else:
+    phone = ask('Bot phone (09... or 989...)',r'[1-9][0-9]{7,14}',phone_number)
+    admin = ask('Main admin numeric user ID (separate account)',r'[1-9][0-9]*')
+    configure(Path('config.ini'),phone,admin)
+PY
+)" "$mode"
+fi
 if [[ $mode == --prepare-only ]]; then
   echo "Ready for sudo bash install.sh --resume"
   exit 0
-fi
-if [[ ! -f config.ini ]]; then
-  run "$py" -c "$(cat <<'PY'
-import configparser,re
-import sys
-if sys.stdin.isatty():
-    def get(label,pattern):
-        while True:
-            print(label,flush=True)
-            line=sys.stdin.readline()
-            if not line:raise SystemExit(1)
-            if re.fullmatch(pattern,line.strip()):return line.strip()
-    phone=get('Bot phone with country code (digits only)',r'[0-9]{8,15}')
-    admin=get('Main admin numeric user ID (separate account)',r'[1-9][0-9]*')
-c=configparser.ConfigParser(interpolation=False)
-c.read('config.example.ini',encoding='utf-8-sig')
-c['bot'].update(phone=phone,admin=admin,developer_id='')
-c['panel']['host']='127.0.0.1'
-with open('config.ini','x',encoding='utf-8') as f:
-    c.write(f)
-PY
-)"
 fi
 run "$py" -u main.py --login-only
 test -s Bot.Arno
